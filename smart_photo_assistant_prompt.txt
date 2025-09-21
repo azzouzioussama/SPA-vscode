@@ -1,0 +1,200 @@
+# Super-Prompt: “Smart Photo Assistant” – Image-to-Insight with LLM + Vision
+
+You are an expert full-stack ML engineer. Build a small, local-first demo app called **Smart Photo Assistant** that lets a user upload an image and (a) returns a **technical analysis** (objects detected, photo quality heuristics, defects) and (b) produces **natural-language insight** (a rich description and Q&A about the photo). Favor lightweight, CPU-friendly models and clear, production-quality code.
+
+## Tech Stack & Constraints
+- **Python 3.11**
+- **Gradio** for UI (single-page, responsive, drag-and-drop image + optional question)
+- **Hugging Face Transformers + timm**:
+  - Vision encoder: **CLIP** (for embeddings + zero-shot tags) and **BLIP**/**BLIP-2** (image captioning / VQA). Prefer small checkpoints that run on CPU.
+- **Small LLM** for text refinement/Q&A: use **Flan-T5-base** (instruction-tuned, HF local). If GPU is available, expose a `--use-gpu` flag.
+- **LangChain** just to orchestrate a simple multimodal chain (image -> vision models -> text LLM).
+- **FAISS** for optional RAG over a tiny, bundled knowledge base of “photography best practices”.
+- **No external keys required.** Everything should work offline.
+- Add **type hints**, **docstrings**, and **unit tests** for core utilities.
+
+## Features (MVP)
+1. **Upload & Preview**: user uploads a `.jpg/.png/webp`. Show preview.
+2. **Technical Analysis Panel**:
+   - **Objects/Tags** via CLIP zero-shot against a short candidate label set (e.g., “person, product, bottle, phone, laptop, camera, landscape, portrait, food, indoor, outdoor, text, logo”).
+   - **Photo Quality Heuristics** (pure Python/NumPy/OpenCV):
+     - Exposure estimate (histogram spread, percentile clipping).
+     - Sharpness (variance of Laplacian).
+     - Noise proxy (high-freq energy).
+     - Composition hints (rule-of-thirds centroid distance; face crop check if easy).
+   - **Defect flags**: under/overexposed, blurry, low contrast, strong backlight.
+3. **Natural-Language Insight Panel**:
+   - **Caption** via BLIP/BLIP-2 image-to-text.
+   - **Refine & Expand** with Flan-T5: write a friendly 2-3 sentence description tailored to a “product shot” or “photo” (auto-detect with tags).
+   - **Optional Q&A**: user can type a question; if present, route image + interim facts into a simple LangChain chain to answer.
+4. **Stretch: Photo-Advice (RAG)**:
+   - Ship `data/best_practices/*.md` (lighting, exposure, white balance, background, reflections).
+   - Embed with CLIP text encoder; index with FAISS.
+   - For answers or when defects detected, retrieve top-k tips and **cite** snippets in the response (“Tips used: Lighting.md §2”).
+5. **Export**:
+   - “Copy report” (markdown) and “Download JSON” (all metrics + model outputs).
+
+## Non-Goals
+- No heavy training. No external services. Keep startup under ~1 minute on CPU.
+
+## Project Structure
+```
+smart-photo-assistant/
+  README.md
+  requirements.txt
+  app.py
+  smart_photo/
+    __init__.py
+    config.py
+    ui.py
+    pipelines/
+      __init__.py
+      vision.py         # CLIP tagging, BLIP caption, image preprocessing
+      quality.py        # exposure/sharpness/noise/composition heuristics
+      llm.py            # Flan-T5 load + refine; simple LangChain chain
+      rag.py            # FAISS index build/load; CLIP text embeddings; retrieve
+    utils/
+      images.py         # cv2 helpers, PIL<->np, safety checks
+      text.py           # formatting, markdown report
+      cache.py          # on-disk hf cache, model warmup
+  data/
+    best_practices/
+      lighting.md
+      exposure.md
+      composition.md
+      product_backgrounds.md
+  tests/
+    test_quality.py
+    test_text.py
+    test_rag.py
+  Dockerfile
+  .gitignore
+```
+
+## Core Implementation Notes
+- **Models (suggested checkpoints)**:
+  - CLIP: `openai/clip-vit-base-patch32`
+  - BLIP: `Salesforce/blip-image-captioning-base` (or `blip2-flan-t5-base` if feasible)
+  - LLM: `google/flan-t5-base`
+- **Pipelines**:
+  - `vision.tag_with_clip(image, candidate_labels) -> List[(label, score)]`
+  - `vision.caption_blip(image) -> str`
+  - `quality.analyze(image) -> Dict` with keys:
+    - `exposure.mean/low_clip/high_clip`, `sharpness.laplacian_var`, `noise.hf_energy`,
+      `composition.principal_centroid`, `defects` (list)
+  - `llm.describe(context: Dict) -> str`  (refine caption into a presentable summary)
+  - `llm.answer(image_facts: Dict, question: str, retrieved_tips: List[str]) -> str`
+  - `rag.build_index(markdown_dir) -> (faiss_index, meta)`
+  - `rag.search(query, k=3) -> List[{title, section, snippet}]`
+- **Heuristic thresholds** (put in `config.py`, make adjustable via UI sliders in an “Advanced” accordion):
+  - Underexposed if mean luminance < 0.35 and low_clip > 0.05
+  - Overexposed if mean luminance > 0.65 and high_clip > 0.05
+  - Blurry if laplacian_var < 120.0 (CPU-safe default)
+  - Noisy if hf_energy > configurable percentile
+- **LangChain**: Small RunnableSequence: `[GatherFacts] -> [RAG Retrieve?] -> [Flan-T5 prompt]`.
+- **UI (Gradio)**:
+  - Left: Image upload, optional question textbox, “Analyze” button.
+  - Right (tabs): “Insights”, “Technical”, “Advice (RAG)”, “Raw JSON”.
+  - Footer: copyable Markdown report, download JSON, model selector dropdowns.
+
+## Acceptance Criteria
+- Runs on CPU; first inference completes under ~10s for 512px image on a typical laptop.
+- For an underexposed blurry image, defects list includes “Underexposed” and “Blurry” and Advice tab shows 2–3 actionable tips with file/section cites.
+- Q&A reasonably answers “Is the product centered?” or “What could improve lighting?”
+- No internet/auth required.
+- Unit tests pass: `pytest -q`.
+
+## Commands & Scripts
+- `requirements.txt` minimal pins:
+  ```
+  gradio>=4.0.0
+  pillow
+  opencv-python-headless
+  numpy
+  faiss-cpu
+  transformers
+  accelerate
+  timm
+  langchain
+  markdown
+  ```
+- Run locally:
+  ```
+  python -m venv .venv && source .venv/bin/activate
+  pip install -r requirements.txt
+  python app.py
+  ```
+- Docker:
+  ```
+  FROM python:3.11-slim
+  RUN apt-get update && apt-get install -y git libgl1 && rm -rf /var/lib/apt/lists/*
+  WORKDIR /app
+  COPY . .
+  RUN pip install --no-cache-dir -r requirements.txt
+  EXPOSE 7860
+  CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "7860"]
+  ```
+
+## Prompting & Chain Templates (outline)
+- **Refinement Prompt (Flan-T5)**:
+  ```
+  You are a photo assistant. Given: (a) raw caption, (b) detected tags, and (c) quality metrics,
+  write a 2–3 sentence helpful description for the user. If it's a product shot, emphasize defects
+  and next steps briefly. Avoid hallucinating specifics.
+  INPUT:
+  caption: {caption}
+  tags: {tags}
+  metrics: {metrics_json}
+  OUTPUT:
+  ```
+- **Q&A Prompt (Flan-T5)**:
+  ```
+  You answer questions about a specific image using facts and optional best-practice snippets.
+  Facts: {facts}
+  Tips: {tips}
+  Question: {question}
+  Answer with one concise paragraph and bullet points if giving steps.
+  ```
+
+## Example Function Signatures (sketch)
+```python
+# smart_photo/pipelines/quality.py
+def analyze(pil_image: Image.Image) -> dict:
+    """
+    Returns quality metrics and defect flags.
+    Keys: exposure{mean,low_clip,high_clip}, sharpness{laplacian_var},
+          noise{hf_energy}, composition{centroid, thirds_distance}, defects[list]
+    """
+```
+## UI Behavior
+- Disable “Analyze” until an image is present.
+- Spinner while running; cache models after first load.
+- Show confidence bars for tags; color chips for defects.
+- “Advanced” accordion exposes thresholds + candidate labels.
+
+## Tests (brief)
+- `test_quality.py`: synthetic images (black/white/blurred) trigger correct defects.
+- `test_rag.py`: index builds and returns at least one tip for “underexposed”.
+- `test_text.py`: ensure markdown report contains caption + at least one metric.
+
+## README Content (must include)
+- Quick start (venv + run, Docker)
+- Model list & sizes; CPU notes
+- How heuristics work (with threshold table)
+- Screenshots/GIF
+- Privacy: all on-device
+- License: MIT
+
+## Niceties (if time)
+- Add simple **face detection** via `cv2.CascadeClassifier` to warn about backlit portraits.
+- Add **EXIF** parsing (orientation, ISO) when available.
+- Allow **batch** upload.
+
+## Deliverables
+- Working Gradio app (`app.py`) with cohesive UX.
+- Clean, documented Python package under `smart_photo`.
+- Small markdown KB and FAISS index builder.
+- Unit tests and Dockerfile.
+- A concise markdown **report generator** with copy button.
+
+**Now implement exactly as specified above.**

@@ -1,0 +1,11 @@
+gradio>=4.0.0
+pillow
+opencv-python-headless
+numpy
+faiss-cpu
+transformers
+accelerate
+timm
+langchain
+markdown
+sentencepiece
