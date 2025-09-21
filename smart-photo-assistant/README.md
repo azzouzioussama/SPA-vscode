@@ -3,10 +3,11 @@
 An AI-powered tool to analyze and provide insights on your photos. This local-first application runs on your CPU and helps you understand technical quality, content, and potential improvements for your images.
 
 ## Features
-- **Technical Analysis**: Get metrics on exposure, sharpness, noise, and composition.
-- **Content Tagging**: Zero-shot object detection using CLIP.
+- **Technical Analysis**: Get metrics on exposure, sharpness, noise, and composition with intelligent defect detection.
+- **Content Tagging**: Zero-shot object detection using CLIP for identifying common subjects in photos.
 - **AI-Generated Insights**: Image captioning and descriptive summaries via BLIP and Flan-T5.
 - **Actionable Advice**: Receive photography tips from a built-in knowledge base to fix detected issues.
+- **Q&A System**: Ask questions about your photos and get AI-powered responses.
 - **Privacy First**: All processing is done on your local machine. No data is sent to the cloud.
 
 ## Quick Start
@@ -57,11 +58,16 @@ The technical analysis is based on the following heuristics with configurable th
 
 | Heuristic   | Metric                  | Default Threshold | Defect Triggered When...                               |
 |-------------|-------------------------|-------------------|--------------------------------------------------------|
-| **Exposure**| Mean Luminance          | `0.35` - `0.65`   | Value is outside this range.                           |
-|             | Clipped Percentile      | `0.05`            | Low/high pixel value percentage exceeds this.          |
-| **Sharpness** | Variance of Laplacian   | `< 120.0`         | Image is likely blurry.                                |
-| **Noise**   | High-Frequency Energy   | (dynamic)         | Value is in the top percentile (configurable).         |
-| **Contrast**| Histogram Spread        | `< 0.4`           | The dynamic range of the image is low.                 |
+| **Exposure**| Mean Luminance          | `0.35` - `0.65`   | Value is outside this range with clipped pixels > 5%.  |
+| **Sharpness** | Variance of Laplacian | `< 120.0`         | Image is likely blurry when variance is below threshold.|
+| **Contrast**| Histogram Spread        | `< 0.4`           | The dynamic range of the image is low (narrow histogram).|
+
+## Knowledge Base
+The application includes a built-in knowledge base of photography best practices in markdown format. It uses a RAG (Retrieval-Augmented Generation) system to retrieve relevant tips based on detected issues in photos. The knowledge base covers topics like:
+- Exposure settings
+- Lighting techniques
+- Composition guidelines
+- Product photography tips
 
 ## Privacy
 Your images and data are processed entirely on your device and are never uploaded to any external server.
